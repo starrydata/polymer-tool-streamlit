@@ -32,6 +32,7 @@ cd ~/Documents/polymer-tool-local-v2
 |---|---|
 | `app.py` | 単一ページ Streamlit |
 | `providers.py` | LLM プロバイダー (Claude CLI / Anthropic / OpenAI / Gemini) の呼び出し層 |
+| `polymer_db/` | **starrydata-polymertool の DB ミラー** (monomers/ 12 ファイル + polymers/ 5 ファイル + sentinels.json)。重複登録チェック・alias 検索の参照用 |
 | `requirements.txt` | 依存一覧 |
 | `.venv/` | 隔離インストール済み Python 環境 |
 | `.streamlit/secrets.toml` | HF_TOKEN 等の秘密情報 (gitignore 対象) |
@@ -217,6 +218,28 @@ v2 は **直 push しません**。`https://github.com/starrydata/starrydata-pol
 の Issue Form (`add-polymer.yml`) を**クエリ文字列でプリフィル**して新規タブで
 開くだけです。ユーザーが内容を確認して送信すると、Actions が自動で PR を作成
 します (PAT 不要)。
+
+## polymer_db/ ミラーの再同期
+
+`polymer_db/` は `starrydata/starrydata-polymertool` の `main` ブランチからスナップショットでコピーしています。登録先リポジトリ側に新しい monomer/polymer が増えたら以下で更新してください:
+
+```bash
+# 1. starrydata-polymertool のローカル clone が必要 (初回のみ)
+#   git clone https://github.com/starrydata/starrydata-polymertool ~/Documents/starrydata-polymertool
+# 2. 最新 main を取得
+cd ~/Documents/starrydata-polymertool
+git fetch origin main   # (fork の場合は `git fetch upstream main` に置き換え)
+
+# 3. polymer_db/ だけを取り出して Streamlit リポジトリに上書き
+git archive origin/main polymer_db | tar -xC ~/Documents/polymer-tool-local-v2/
+
+# 4. 差分を確認してコミット
+cd ~/Documents/polymer-tool-local-v2
+git status
+git add polymer_db/
+git commit -m "sync polymer_db from starrydata-polymertool@<短い hash>"
+git push
+```
 
 ## よくある問題
 
