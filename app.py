@@ -560,7 +560,19 @@ with st.sidebar:
         index=0,
         key=f"model_select_{provider_name}",
     )
-    chosen_model = provider_cfg["models"][model_label]
+    default_model = provider_cfg["models"][model_label]
+    custom_model = st.text_input(
+        "カスタムモデル ID (任意)",
+        value="",
+        key=f"custom_model_{provider_name}",
+        placeholder=default_model,
+        help=(
+            "空欄なら上のドロップダウンの値を使用。"
+            "各社のモデル名変更 (deprecation) に即応したい時だけ埋めてください。"
+            " 例: gemini-3.8-flash / gpt-5.1 / claude-opus-4-8 など。"
+        ),
+    ).strip()
+    chosen_model = custom_model or default_model
     chosen_effort = st.select_slider(
         "思考量 (effort)",
         options=EFFORT_LEVELS,

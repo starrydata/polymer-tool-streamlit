@@ -31,7 +31,7 @@ OPENAI_MODELS = {
 }
 
 GEMINI_MODELS = {
-    "Gemini 2.5 Pro (推奨)": "gemini-2.5-pro",
+    "Gemini 3.8 Flash (推奨)": "gemini-3.8-flash",
     "Gemini 2.5 Flash": "gemini-2.5-flash",
     "Gemini 2.5 Flash-Lite": "gemini-2.5-flash-lite",
 }
