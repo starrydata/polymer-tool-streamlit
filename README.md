@@ -15,6 +15,46 @@ JSON を抽出し、構造式画像は MolScribe Space で SMILES 化し、GitHu
 | OpenAI API (GPT) | `OPENAI_API_KEY` ([取得](https://platform.openai.com/api-keys)) | 従量課金 |
 | Google Gemini API | `GEMINI_API_KEY` ([取得](https://aistudio.google.com/apikey)) | 従量課金 (無料枠あり) |
 
+## 使用技術と役割分担
+
+LLM だけでなく、複数の外部ツール・サービス・ライブラリを組み合わせています。
+
+| 役割 | 使用ツール | 種別 | 使う場面 |
+|---|---|---|---|
+| **PDF → JSON 抽出** | Claude Code CLI / Anthropic / OpenAI / Gemini のいずれか | LLM | メインフロー ステップ ①、サイドバーで選択 |
+| **構造式画像 → SMILES** | [MolScribe](https://huggingface.co/spaces/atsumi220/molscribe) (HuggingFace Space、ニューラル OSR) | 外部 API | ①低信頼度 figure の自動精密化、②サイドバーの画像ドロップ/貼り付け、③論文内埋込画像ごとの手動 OCR |
+| **SMILES の妥当性検証・正準化・物性計算** | RDKit (ローカル Python、`rdkit`) | ライブラリ | サイドバー OSR の正準化、本抽出のサニティチェック (parse 可能性・既知 MW 一致) |
+| **SMILES → 化合物名・CID・synonyms** | PubChem REST API (NCBI、無料・鍵不要) | 外部 API | サイドバー OSR 後の化合物名候補提示 |
+| **既知化合物の重複チェック** | ローカル `polymer_db/` ミラー (`starrydata-polymertool` より同期) | ローカルデータ | 全登録ボタン箇所 (サイドバー / figures / samples / polymer)、SMILES は RDKit 正準化後に照合、name は key/displayName/alias と比較 |
+| **PDF 埋め込み画像の抽出・PDF ページ描画** | PyMuPDF (`pymupdf`) | ライブラリ | ③論文内の構造式候補を全自動抽出、MolScribe 入力用の PNG 化 |
+| **UI フレームワーク** | Streamlit | ライブラリ | 全画面 |
+| **クリップボード画像の貼り付け** | `streamlit-paste-button` | ライブラリ | サイドバーの貼り付け入力 |
+| **HF Space へのリモート呼び出し** | `gradio_client` | ライブラリ | MolScribe Space への `predict` 呼び出し |
+| **DB 登録 (ポリマー/モノマー)** | `starrydata/starrydata-polymertool` の GitHub Issue Form | 外部サービス | 本アプリは直 push せず、プリフィル URL を新規タブで開くだけ (Actions が PR 自動生成) |
+
+### 連携の流れ
+
+```
+                  ┌──────── Claude/GPT/Gemini (LLM) ─────── PDF → JSON
+                  │
+[PDF] ─► app.py ─┼─► PyMuPDF ──────────────────────────── 埋込画像抽出
+                  │
+                  ├─► MolScribe (HF Space) ───── 画像 → SMILES (生出力)
+                  │                                    │
+                  │                                    ▼
+                  ├─► RDKit ───────── SMILES の parse/正準化/MW 計算
+                  │                                    │
+                  │        ┌───────────────────────────┤
+                  │        ▼                           ▼
+                  ├─► polymer_db/ ロカル照合 ◄── PubChem (化合物名検索)
+                  │        │
+                  │        ▼
+                  └─► 既出 → バッジ表示 / 未登録 → GitHub Issue Form URL 生成
+                                                │
+                                                ▼
+                        starrydata-polymertool (Actions が PR 自動化)
+```
+
 ## 起動
 
 ```bash
