@@ -10,7 +10,21 @@ from typing import Any
 
 import streamlit as st
 
+import polymer_db
 from providers import PROVIDERS, claude_cli_available
+
+
+@st.cache_data(show_spinner=False)
+def load_polymer_db_cached() -> list[dict[str, Any]]:
+    return polymer_db.load_entries()
+
+
+def check_db_hit(name: str = "", smiles: str = "") -> dict[str, Any] | None:
+    entries = load_polymer_db_cached()
+    hit = polymer_db.find_by_smiles(polymer_db.canonicalize(smiles), entries)
+    if hit:
+        return hit
+    return polymer_db.find_by_name(name, entries) if name else None
 
 EFFORT_LEVELS = ("low", "medium", "high")
 
@@ -627,11 +641,28 @@ with st.sidebar:
 
     if last_smi := st.session_state.get("last_smiles"):
         st.divider()
-        st.caption("最新 SMILES:")
+        st.caption("最新 SMILES (MolScribe 生出力):")
         st.code(last_smi, language="text")
 
+        canonical = polymer_db.canonicalize(last_smi)
+        lookup_smi = canonical or last_smi
+        if canonical and canonical != last_smi:
+            st.caption("正準化 SMILES (RDKit):")
+            st.code(canonical, language="text")
+        elif canonical is None:
+            st.caption(":material/warning: RDKit 正準化失敗 (SMILES が不正の可能性)")
+
+        db_entries = load_polymer_db_cached()
+        db_hit = polymer_db.find_by_smiles(canonical, db_entries)
+        if db_hit:
+            st.success(
+                f":material/verified: DB 既出: {polymer_db.hit_summary(db_hit)}\n\n"
+                "新規登録は不要です。既存の `key` をそのまま使ってください。",
+                icon=":material/verified:",
+            )
+
         with st.spinner("PubChem 検索中..."):
-            pub = pubchem_lookup(last_smi)
+            pub = pubchem_lookup(lookup_smi)
 
         candidates: list[str] = []
         if pub.get("cid"):
@@ -663,10 +694,21 @@ with st.sidebar:
         if not name_in:
             name_in = st.text_input("化合物名", key="sidebar_name_manual")
         role_in = st.text_input("role (diamine 等、任意)", key="sidebar_role")
-        if name_in:
+
+        if name_in and not db_hit:
+            # name 側でもう一度 DB を照合 (PubChem 候補に BPA 等が含まれる場合)
+            name_hit = polymer_db.find_by_name(name_in, db_entries)
+            if name_hit:
+                st.info(
+                    f":material/info: 名前が DB の既存 entry と一致: "
+                    f"{polymer_db.hit_summary(name_hit)}"
+                )
+                db_hit = name_hit
+
+        if name_in and not db_hit:
             st.link_button(
                 "GitHub Issue Form を開く",
-                url=build_monomer_issue_url(name_in, last_smi, role_in),
+                url=build_monomer_issue_url(name_in, lookup_smi, role_in),
                 icon=":material/open_in_new:",
                 width="stretch",
             )
@@ -916,7 +958,13 @@ if pdf_images:
             elif smi_val:
                 st.code(smi_val, language="text")
                 name_in = st.text_input("化合物名", key=name_key)
-                if name_in:
+                db_hit = check_db_hit(name_in, smi_val)
+                if db_hit:
+                    st.success(
+                        f":material/verified: DB 既出: {polymer_db.hit_summary(db_hit)}",
+                        icon=":material/verified:",
+                    )
+                elif name_in:
                     st.link_button(
                         "GitHub 登録",
                         url=build_monomer_issue_url(name_in, smi_val),
@@ -950,12 +998,18 @@ if figures:
                     st.caption(":material/auto_fix: MolScribe 再抽出 SMILES")
                     st.code(fig["smiles_molscribe"], language="text")
                 if smi and fig.get("role") == "monomer" and fig.get("name"):
-                    st.link_button(
-                        "このモノマーを GitHub 登録",
-                        url=build_monomer_issue_url(fig["name"], smi),
-                        icon=":material/open_in_new:",
-                        key=f"fig_gh_{i}",
-                    )
+                    fig_hit = check_db_hit(fig.get("name", ""), smi)
+                    if fig_hit:
+                        st.caption(
+                            f":material/verified: DB 既出: {polymer_db.hit_summary(fig_hit)}"
+                        )
+                    else:
+                        st.link_button(
+                            "このモノマーを GitHub 登録",
+                            url=build_monomer_issue_url(fig["name"], smi),
+                            icon=":material/open_in_new:",
+                            key=f"fig_gh_{i}",
+                        )
 
 if samples:
     st.markdown("#### samples")
@@ -964,16 +1018,25 @@ if samples:
             f"{s.get('sampleName', '?')}  ·  "
             f"{s.get('compositionClass', '')}  ·  {s.get('polymerClass', '')}"
         ):
+            comp = (s.get("components") or [{}])[0]
+            poly_name = comp.get("name") or s.get("sampleName", "")
+            poly_abbr = comp.get("abbreviation") or s.get("sampleName", "")
+            poly_hit = check_db_hit(poly_abbr, "") or check_db_hit(poly_name, "")
+
             action_cols = st.columns([1, 1, 3])
             with action_cols[0]:
-                st.link_button(
-                    "ポリマー登録",
-                    url=build_polymer_issue_url(s),
-                    icon=":material/open_in_new:",
-                    key=f"sample_poly_gh_{i}",
-                    width="stretch",
-                )
-            comp = (s.get("components") or [{}])[0]
+                if poly_hit:
+                    st.caption(
+                        f":material/verified: DB 既出: {polymer_db.hit_summary(poly_hit)}"
+                    )
+                else:
+                    st.link_button(
+                        "ポリマー登録",
+                        url=build_polymer_issue_url(s),
+                        icon=":material/open_in_new:",
+                        key=f"sample_poly_gh_{i}",
+                        width="stretch",
+                    )
             monos = comp.get("monomers") or []
             if monos:
                 st.markdown("**monomers (個別登録)**")
@@ -986,15 +1049,24 @@ if samples:
                             st.code(m["smiles"], language="text")
                     with mcols[2]:
                         if m.get("name") and m.get("smiles"):
-                            st.link_button(
-                                "登録",
-                                url=build_monomer_issue_url(
-                                    m["name"], m["smiles"], m.get("role", "")
-                                ),
-                                icon=":material/open_in_new:",
-                                key=f"mono_gh_{i}_{j}",
-                                width="stretch",
+                            mono_hit = check_db_hit(
+                                m.get("name", ""), m.get("smiles", "")
                             )
+                            if mono_hit:
+                                st.caption(
+                                    f":material/verified: DB 既出 "
+                                    f"`{mono_hit.get('key', '?')}`"
+                                )
+                            else:
+                                st.link_button(
+                                    "登録",
+                                    url=build_monomer_issue_url(
+                                        m["name"], m["smiles"], m.get("role", "")
+                                    ),
+                                    icon=":material/open_in_new:",
+                                    key=f"mono_gh_{i}_{j}",
+                                    width="stretch",
+                                )
             st.markdown("**生 JSON**")
             st.json(s, expanded=False)
 
