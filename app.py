@@ -49,16 +49,64 @@ st.caption(
 )
 
 
+POLYMER_DB_DIR = Path(__file__).parent / "polymer_db"
+
+
 @st.cache_data(show_spinner=False)
-def _read_instructions(mtime: float) -> str:
-    return INSTRUCTIONS_PATH.read_text(encoding="utf-8")
+def _load_polymer_db_text(db_mtime: float) -> tuple[str, int]:
+    monomers: dict[str, Any] = {}
+    polymers: dict[str, Any] = {}
+    count = 0
+    for cat_dir in (POLYMER_DB_DIR / "monomers", POLYMER_DB_DIR / "polymers"):
+        if not cat_dir.exists():
+            continue
+        bucket = monomers if cat_dir.name == "monomers" else polymers
+        for jf in sorted(cat_dir.glob("*.json")):
+            data = json.loads(jf.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                bucket[jf.stem] = data
+                count += len(data)
+    db_json = json.dumps(
+        {"monomers": monomers, "polymers": polymers},
+        ensure_ascii=False,
+        indent=2,
+    )
+    return db_json, count
 
 
-def load_instructions() -> str:
+@st.cache_data(show_spinner=False)
+def _read_instructions(mtime: float, db_mtime: float) -> tuple[str, int, int]:
+    base = INSTRUCTIONS_PATH.read_text(encoding="utf-8")
+    db_json, db_count = _load_polymer_db_text(db_mtime)
+    full = (
+        base
+        + "\n\n"
+        + "=====================================================================\n"
+        + "# Project knowledge: polymer_db (既知ポリマー・モノマー辞書)\n\n"
+        + "以下は `starrydata-polymertool` に登録済みの既知エントリです。\n"
+        + "- 新規抽出時はまずここを参照し、`key` / `displayName` / `aliases` と照合してください。\n"
+        + "- 既出エントリにマッチする化合物は、辞書の `key` と SMILES/BigSMILES をそのまま使ってください。\n"
+        + "- `monomers.*` は重合可能な低分子化合物、`polymers.*` は繰り返し構造単位 (element) です。\n\n"
+        + "```json\n"
+        + db_json
+        + "\n```\n"
+    )
+    return full, db_count, len(full)
+
+
+def _db_latest_mtime() -> float:
+    if not POLYMER_DB_DIR.exists():
+        return 0.0
+    try:
+        return max(f.stat().st_mtime for f in POLYMER_DB_DIR.rglob("*.json"))
+    except ValueError:
+        return 0.0
+
+
+def load_instructions() -> tuple[str, int, int]:
     if not INSTRUCTIONS_PATH.exists():
         raise FileNotFoundError(f"Instructions が見つかりません: {INSTRUCTIONS_PATH}")
-    # mtime を cache key に入れて、ファイル編集時に自動再読み込み
-    return _read_instructions(INSTRUCTIONS_PATH.stat().st_mtime)
+    return _read_instructions(INSTRUCTIONS_PATH.stat().st_mtime, _db_latest_mtime())
 
 
 @st.cache_resource(show_spinner="MolScribe Space に接続中...")
@@ -762,13 +810,17 @@ if cache_key not in st.session_state:
     timings: dict[str, float] = {}
 
     with st.status(f"{provider_name} で抽出中", expanded=True) as status:
-        st.write(":material/description: Instructions 読み込み")
+        st.write(":material/description: Instructions + polymer_db 読み込み")
         try:
-            instructions = load_instructions()
+            instructions, db_count, prompt_chars = load_instructions()
         except Exception as e:  # noqa: BLE001
             status.update(label="Instructions エラー", state="error")
             st.exception(e)
             st.stop()
+        st.write(
+            f"  · polymer_db 知識注入: **{db_count}** entries "
+            f"(system prompt 全体: {prompt_chars:,} 文字)"
+        )
 
         st.write(
             f":material/smart_toy: LLM 呼び出し "
