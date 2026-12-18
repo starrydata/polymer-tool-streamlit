@@ -149,15 +149,14 @@ def run_anthropic_api(
 
     client = Anthropic(api_key=api_key)
     b64 = base64.standard_b64encode(pdf_path.read_bytes()).decode()
-    budget = _THINKING_BUDGET[effort]
     max_tokens = 64000 if "opus" in model.lower() else 32000
-    if budget > 0:
-        max_tokens += budget
 
     kwargs: dict[str, Any] = {
         "model": model,
         "max_tokens": max_tokens,
         "system": instructions,
+        "thinking": {"type": "adaptive"},
+        "output_config": {"effort": effort},
         "messages": [{
             "role": "user",
             "content": [
@@ -173,8 +172,6 @@ def run_anthropic_api(
             ],
         }],
     }
-    if budget > 0:
-        kwargs["thinking"] = {"type": "enabled", "budget_tokens": budget}
 
     start = time.monotonic()
     with client.messages.stream(**kwargs) as stream:
