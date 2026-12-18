@@ -31,9 +31,9 @@ OPENAI_MODELS = {
 }
 
 GEMINI_MODELS = {
-    "Gemini 3 Pro (推奨)": "gemini-3-pro",
-    "Gemini 2.5 Pro": "gemini-2.5-pro",
+    "Gemini 2.5 Pro (推奨)": "gemini-2.5-pro",
     "Gemini 2.5 Flash": "gemini-2.5-flash",
+    "Gemini 2.5 Flash-Lite": "gemini-2.5-flash-lite",
 }
 
 DEFAULT_TIMEOUT = 900
