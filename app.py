@@ -581,9 +581,61 @@ def build_monomer_issue_url(name: str, smiles: str, role: str = "") -> str:
     return GH_ISSUE_BASE + "?" + urllib.parse.urlencode(params)
 
 
+def render_register_button(
+    *,
+    label: str,
+    issue_url: str,
+    category: str,
+    entry: dict[str, Any],
+    key: str,
+    icon: str = ":material/open_in_new:",
+    width: str | None = "stretch",
+) -> None:
+    """登録先モードに応じて GitHub Issue リンク または 社内 DB 保存ボタンを出す。"""
+    if st.session_state.get("reg_mode", "").startswith("🔒"):
+        kwargs = {"icon": ":material/lock:", "key": key}
+        if width is not None:
+            kwargs["width"] = width
+        if st.button(f"🔒 社内 DB に保存", **kwargs):
+            try:
+                path = polymer_db.save_private_entry(category, entry)
+                st.success(
+                    f"社内 DB に保存: `{path.relative_to(Path(__file__).parent)}`",
+                    icon=":material/check:",
+                )
+                st.cache_data.clear()
+            except Exception as e:  # noqa: BLE001
+                st.error(f"保存失敗: {e}")
+    else:
+        kwargs = {"icon": icon, "key": key}
+        if width is not None:
+            kwargs["width"] = width
+        st.link_button(label, url=issue_url, **kwargs)
+
+
 # ---------- Sidebar: image → SMILES ----------
 
 with st.sidebar:
+    st.header("登録先モード", divider="gray")
+    reg_mode = st.radio(
+        "新規エントリの登録先",
+        options=("🌐 NIMS 共有 DB (公開)", "🔒 社内 DB (社外秘)"),
+        index=0,
+        key="reg_mode",
+        help=(
+            "🌐: GitHub Issue Form を開き、starrydata/starrydata-polymertool に "
+            "公開登録 (Actions が PR 自動化)。\n"
+            "🔒: ローカルの private_db/ に直接書き込み、GitHub には一切送信しない。"
+        ),
+    )
+    is_private_mode = reg_mode.startswith("🔒")
+    if is_private_mode:
+        st.warning(
+            "🔒 社内 DB モード: 登録データは private_db/ に保存され、GitHub に "
+            "送信されません。LLM API への PDF 送信は従来通り発生します。",
+            icon=":material/lock:",
+        )
+
     st.header("推論設定", divider="gray")
 
     provider_names = list(PROVIDERS.keys())
@@ -770,11 +822,17 @@ with st.sidebar:
                 db_hit = name_hit
 
         if name_in and not db_hit:
-            st.link_button(
-                "GitHub Issue Form を開く",
-                url=build_monomer_issue_url(name_in, lookup_smi, role_in),
-                icon=":material/open_in_new:",
-                width="stretch",
+            render_register_button(
+                label="GitHub Issue Form を開く",
+                issue_url=build_monomer_issue_url(name_in, lookup_smi, role_in),
+                category="monomers",
+                entry={
+                    "key": name_in,
+                    "displayName": name_in,
+                    "role": role_in,
+                    "elements": [{"smiles": lookup_smi}] if lookup_smi else [],
+                },
+                key="sidebar_register_btn",
             )
 
 
@@ -1033,12 +1091,16 @@ if pdf_images:
                         icon=":material/verified:",
                     )
                 elif name_in:
-                    st.link_button(
-                        "GitHub 登録",
-                        url=build_monomer_issue_url(name_in, smi_val),
-                        icon=":material/open_in_new:",
-                        key=f"pdfimg_gh_{i}",
-                        width="stretch",
+                    render_register_button(
+                        label="GitHub 登録",
+                        issue_url=build_monomer_issue_url(name_in, smi_val),
+                        category="monomers",
+                        entry={
+                            "key": name_in,
+                            "displayName": name_in,
+                            "elements": [{"smiles": smi_val}],
+                        },
+                        key=f"pdfimg_reg_{i}",
                     )
 
 if figures:
@@ -1072,11 +1134,18 @@ if figures:
                             f":material/verified: DB 既出: {polymer_db.hit_summary(fig_hit)}"
                         )
                     else:
-                        st.link_button(
-                            "このモノマーを GitHub 登録",
-                            url=build_monomer_issue_url(fig["name"], smi),
-                            icon=":material/open_in_new:",
-                            key=f"fig_gh_{i}",
+                        render_register_button(
+                            label="このモノマーを GitHub 登録",
+                            issue_url=build_monomer_issue_url(fig["name"], smi),
+                            category="monomers",
+                            entry={
+                                "key": fig["name"],
+                                "displayName": fig["name"],
+                                "elements": [{"smiles": smi}],
+                                "source_figure": fig.get("label", ""),
+                            },
+                            key=f"fig_reg_{i}",
+                            width=None,
                         )
 
 if samples:
@@ -1098,12 +1167,19 @@ if samples:
                         f":material/verified: DB 既出: {polymer_db.hit_summary(poly_hit)}"
                     )
                 else:
-                    st.link_button(
-                        "ポリマー登録",
-                        url=build_polymer_issue_url(s),
-                        icon=":material/open_in_new:",
-                        key=f"sample_poly_gh_{i}",
-                        width="stretch",
+                    render_register_button(
+                        label="ポリマー登録",
+                        issue_url=build_polymer_issue_url(s),
+                        category="polymers",
+                        entry={
+                            "key": s.get("sampleName", f"sample_{i}"),
+                            "displayName": poly_name or poly_abbr,
+                            "sampleName": s.get("sampleName"),
+                            "compositionClass": s.get("compositionClass"),
+                            "polymerClass": s.get("polymerClass"),
+                            "components": s.get("components"),
+                        },
+                        key=f"sample_poly_reg_{i}",
                     )
             monos = comp.get("monomers") or []
             if monos:
@@ -1126,14 +1202,19 @@ if samples:
                                     f"`{mono_hit.get('key', '?')}`"
                                 )
                             else:
-                                st.link_button(
-                                    "登録",
-                                    url=build_monomer_issue_url(
+                                render_register_button(
+                                    label="登録",
+                                    issue_url=build_monomer_issue_url(
                                         m["name"], m["smiles"], m.get("role", "")
                                     ),
-                                    icon=":material/open_in_new:",
-                                    key=f"mono_gh_{i}_{j}",
-                                    width="stretch",
+                                    category="monomers",
+                                    entry={
+                                        "key": m["name"],
+                                        "displayName": m["name"],
+                                        "role": m.get("role", ""),
+                                        "elements": [{"smiles": m["smiles"]}],
+                                    },
+                                    key=f"mono_reg_{i}_{j}",
                                 )
             st.markdown("**生 JSON**")
             st.json(s, expanded=False)

@@ -2,6 +2,7 @@
 .streamlit/secrets.toml
 outputs/
 runs.jsonl
+private_db/
 __pycache__/
 *.pyc
 .DS_Store

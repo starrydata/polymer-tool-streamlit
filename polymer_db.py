@@ -1,10 +1,19 @@
 from __future__ import annotations
 
 import json
+import os
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-DB_DIR = Path(__file__).parent / "polymer_db"
+SHARED_DB_DIR = Path(__file__).parent / "polymer_db"
+PRIVATE_DB_DIR = Path(
+    os.getenv(
+        "POLYMER_PRIVATE_DB_DIR", Path(__file__).parent / "private_db"
+    )
+).expanduser()
+
+DB_DIR = SHARED_DB_DIR
 
 
 def canonicalize(smiles: str) -> str | None:
@@ -26,20 +35,52 @@ def canonicalize(smiles: str) -> str | None:
 
 def load_entries() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
-    for cat_dir in sorted(DB_DIR.glob("*")):
-        if not cat_dir.is_dir():
+    for root, visibility in (
+        (SHARED_DB_DIR, "shared"),
+        (PRIVATE_DB_DIR, "private"),
+    ):
+        if not root.exists():
             continue
-        for jf in sorted(cat_dir.glob("*.json")):
-            try:
-                data = json.loads(jf.read_text(encoding="utf-8"))
-            except Exception:
+        for cat_dir in sorted(root.glob("*")):
+            if not cat_dir.is_dir():
                 continue
-            if not isinstance(data, list):
-                continue
-            for entry in data:
-                entry["_source"] = f"{cat_dir.name}/{jf.name}"
-                entries.append(entry)
+            for jf in sorted(cat_dir.glob("*.json")):
+                try:
+                    data = json.loads(jf.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                if not isinstance(data, list):
+                    continue
+                for entry in data:
+                    entry["_source"] = f"{cat_dir.name}/{jf.name}"
+                    entry["_visibility"] = visibility
+                    entries.append(entry)
     return entries
+
+
+def save_private_entry(category: str, entry: dict[str, Any]) -> Path:
+    """社内 DB (private_db/) に JSON で書き込む。同 key があれば上書き。"""
+    key = entry.get("key") or entry.get("sampleName") or entry.get("displayName")
+    if not key:
+        raise ValueError("entry に key/sampleName/displayName が無く保存できません")
+    safe_key = "".join(c if c.isalnum() or c in "-_." else "_" for c in str(key))
+    target_dir = PRIVATE_DB_DIR / category
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / f"{safe_key}.json"
+    existing: list[dict[str, Any]] = []
+    if target.exists():
+        try:
+            prev = json.loads(target.read_text(encoding="utf-8"))
+            if isinstance(prev, list):
+                existing = [e for e in prev if e.get("key") != key]
+        except Exception:
+            existing = []
+    entry = {**entry, "_private_saved_at": datetime.now().isoformat(timespec="seconds")}
+    existing.append(entry)
+    target.write_text(
+        json.dumps(existing, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return target
 
 
 def find_by_smiles(
@@ -78,4 +119,5 @@ def hit_summary(entry: dict[str, Any]) -> str:
     key = entry.get("key", "?")
     name = entry.get("displayName") or entry.get("label", "")
     src = entry.get("_source", "")
-    return f"**{key}** ({name}) — `{src}`"
+    badge = "🔒 社内" if entry.get("_visibility") == "private" else "🌐 共有"
+    return f"{badge} **{key}** ({name}) — `{src}`"
