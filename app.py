@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import tempfile
 import time
@@ -29,7 +30,10 @@ def check_db_hit(name: str = "", smiles: str = "") -> dict[str, Any] | None:
 EFFORT_LEVELS = ("low", "medium", "high")
 
 INSTRUCTIONS_PATH = Path(
-    "~/Documents/polymer-project-instructions/CLAUDE_PROJECT_INSTRUCTIONS.md"
+    os.getenv(
+        "POLYMER_INSTRUCTIONS_PATH",
+        Path(__file__).parent / "instructions" / "CLAUDE_PROJECT_INSTRUCTIONS.md",
+    )
 ).expanduser()
 MOLSCRIBE_SPACE = "atsumi220/molscribe"
 GH_ISSUE_BASE = "https://github.com/starrydata/starrydata-polymertool/issues/new"

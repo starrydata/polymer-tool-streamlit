@@ -81,8 +81,9 @@ cd ~/Documents/polymer-tool-local-v2
 | `runs.jsonl` | 実行ログ (タイミング・usage) (gitignore 対象) |
 | `CHANGELOG.md` | 変更履歴 |
 
-Instructions は `~/Documents/polymer-project-instructions/CLAUDE_PROJECT_INSTRUCTIONS.md`
-を参照 (別ディレクトリ、v2 の cache_data で mtime 自動反映)。
+Instructions は同梱されており、`instructions/CLAUDE_PROJECT_INSTRUCTIONS.md`
+を参照します (cache_data で mtime 自動反映)。別ロケーションを使いたい場合は
+環境変数 `POLYMER_INSTRUCTIONS_PATH` で上書き可能。
 
 ## MolScribe の quota 拡張 (HF_TOKEN 設定)
 
@@ -175,7 +176,7 @@ PDF ドロップ
 ### 共通の入力
 
 - **PDF**: Streamlit で受け取り、OS の一時ディレクトリ (`/tmp/polymer_v2_<ランダム>/`) に保存
-- **Instructions**: `~/Documents/polymer-project-instructions/CLAUDE_PROJECT_INSTRUCTIONS.md` を system prompt として渡す (Starrydata の JSON スキーマ、用語、抽出ルールを記載)
+- **Instructions**: 同梱の `instructions/CLAUDE_PROJECT_INSTRUCTIONS.md` を system prompt として渡す (Starrydata の JSON スキーマ、用語、抽出ルールを記載、環境変数 `POLYMER_INSTRUCTIONS_PATH` で差し替え可)
 - **User プロンプト**: 「Instructions に従って JSON ブロックで返答し、続けて MolScribe 確認推奨リストを書け」
 
 ### プロバイダー別の呼び出し方
@@ -314,5 +315,9 @@ URL (https://huggingface.co/spaces/atsumi220/molscribe) をブラウザで開い
 ## 関連ドキュメント
 
 - `CHANGELOG.md` — 変更履歴
-- `~/Documents/polymer-project-instructions/CLAUDE_PROJECT_INSTRUCTIONS.md` — Claude への指示
-- `~/Documents/polymer-project-instructions/WORKFLOW.md` — Claude.ai Projects 手動運用版
+- `instructions/CLAUDE_PROJECT_INSTRUCTIONS.md` — LLM への指示 (同梱、system prompt の本体)
+- `LICENSE` — MIT License
+
+## ライセンス
+
+本ソフトウェアは [MIT License](./LICENSE) で配布されています。
