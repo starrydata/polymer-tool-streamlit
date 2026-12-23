@@ -599,8 +599,12 @@ def render_register_button(
         if st.button(f"🔒 社内 DB に保存", **kwargs):
             try:
                 path = polymer_db.save_private_entry(category, entry)
+                try:
+                    shown = path.relative_to(Path(__file__).parent)
+                except ValueError:
+                    shown = path
                 st.success(
-                    f"社内 DB に保存: `{path.relative_to(Path(__file__).parent)}`",
+                    f"社内 DB に保存: `{shown}`",
                     icon=":material/check:",
                 )
                 st.cache_data.clear()
@@ -631,10 +635,72 @@ with st.sidebar:
     is_private_mode = reg_mode.startswith("🔒")
     if is_private_mode:
         st.warning(
-            "🔒 社内 DB モード: 登録データは private_db/ に保存され、GitHub に "
+            "🔒 社内 DB モード: 登録データはローカルに保存され、GitHub に "
             "送信されません。LLM API への PDF 送信は従来通り発生します。",
             icon=":material/lock:",
         )
+
+    # --- 社内 DB 保存先の設定 (企業側で導入後に設定可能) ---
+    current_private = polymer_db.resolve_private_db_dir()
+    current_source = polymer_db.private_db_source()
+    with st.expander(
+        f"🔧 社内 DB の保存先設定 ({current_source})",
+        expanded=(current_source == "デフォルト" and is_private_mode),
+    ):
+        st.caption(
+            "社内 DB (🔒) に保存した JSON ファイルの出力先ディレクトリを設定します。"
+            "ネットワーク共有フォルダや OneDrive 等を指定すると複数端末で共有できます。"
+        )
+        st.text(f"現在の保存先:\n{current_private}")
+        st.text(f"由来: {current_source}")
+        if current_source == "環境変数":
+            st.info(
+                "環境変数 POLYMER_PRIVATE_DB_DIR が設定されているため、"
+                "UI での変更は反映されません。.zshrc や起動スクリプトの "
+                "export を外してください。",
+                icon=":material/info:",
+            )
+        new_path = st.text_input(
+            "保存先の絶対パス",
+            value=str(current_private),
+            key="private_db_dir_input",
+            placeholder="例: /Users/user/Documents/polymer_private_db",
+            help="絶対パスを入力。~ (ホームディレクトリ) も使えます。",
+            disabled=(current_source == "環境変数"),
+        )
+        col_save, col_reset = st.columns([2, 1])
+        with col_save:
+            if st.button(
+                "保存先を更新",
+                icon=":material/save:",
+                width="stretch",
+                disabled=(current_source == "環境変数"),
+            ):
+                try:
+                    resolved = polymer_db.set_private_db_dir(new_path.strip())
+                    resolved.mkdir(parents=True, exist_ok=True)
+                    st.success(
+                        f"保存先を更新しました: `{resolved}`",
+                        icon=":material/check:",
+                    )
+                    st.cache_data.clear()
+                    st.rerun()
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"保存先の更新に失敗: {e}", icon=":material/error:")
+        with col_reset:
+            if st.button(
+                "デフォルトに戻す",
+                width="stretch",
+                disabled=(current_source == "環境変数"),
+            ):
+                try:
+                    cfg = polymer_db._load_local_config()
+                    cfg.pop("private_db_dir", None)
+                    polymer_db._save_local_config(cfg)
+                    st.cache_data.clear()
+                    st.rerun()
+                except Exception as e:  # noqa: BLE001
+                    st.error(f"リセット失敗: {e}")
 
     st.header("推論設定", divider="gray")
 

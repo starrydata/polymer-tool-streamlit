@@ -7,11 +7,64 @@ from pathlib import Path
 from typing import Any
 
 SHARED_DB_DIR = Path(__file__).parent / "polymer_db"
-PRIVATE_DB_DIR = Path(
-    os.getenv(
-        "POLYMER_PRIVATE_DB_DIR", Path(__file__).parent / "private_db"
+LOCAL_CONFIG_PATH = Path(__file__).parent / "local_config.json"
+DEFAULT_PRIVATE_DB_DIR = Path(__file__).parent / "private_db"
+
+
+def _load_local_config() -> dict[str, Any]:
+    if not LOCAL_CONFIG_PATH.exists():
+        return {}
+    try:
+        return json.loads(LOCAL_CONFIG_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_local_config(cfg: dict[str, Any]) -> None:
+    LOCAL_CONFIG_PATH.write_text(
+        json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8"
     )
-).expanduser()
+
+
+def resolve_private_db_dir() -> Path:
+    """社内 DB 保存先を決定する。優先順:
+    1. 環境変数 POLYMER_PRIVATE_DB_DIR
+    2. local_config.json の "private_db_dir"
+    3. デフォルト <app_dir>/private_db/
+    """
+    env = os.getenv("POLYMER_PRIVATE_DB_DIR")
+    if env:
+        return Path(env).expanduser()
+    cfg = _load_local_config()
+    configured = cfg.get("private_db_dir")
+    if configured:
+        return Path(configured).expanduser()
+    return DEFAULT_PRIVATE_DB_DIR
+
+
+def set_private_db_dir(path: str) -> Path:
+    """社内 DB 保存先を local_config.json に永続化する。"""
+    resolved = Path(path).expanduser()
+    if not resolved.is_absolute():
+        raise ValueError("絶対パスで指定してください")
+    cfg = _load_local_config()
+    cfg["private_db_dir"] = str(resolved)
+    _save_local_config(cfg)
+    return resolved
+
+
+def private_db_source() -> str:
+    """現在の社内 DB 保存先が どこ由来か を返す (UI 表示用)。"""
+    if os.getenv("POLYMER_PRIVATE_DB_DIR"):
+        return "環境変数"
+    cfg = _load_local_config()
+    if cfg.get("private_db_dir"):
+        return "local_config.json"
+    return "デフォルト"
+
+
+# 後方互換: module import 時の静的参照を残す (UI 設定後は関数版を使うこと)
+PRIVATE_DB_DIR = resolve_private_db_dir()
 
 DB_DIR = SHARED_DB_DIR
 
@@ -37,7 +90,7 @@ def load_entries() -> list[dict[str, Any]]:
     entries: list[dict[str, Any]] = []
     for root, visibility in (
         (SHARED_DB_DIR, "shared"),
-        (PRIVATE_DB_DIR, "private"),
+        (resolve_private_db_dir(), "private"),
     ):
         if not root.exists():
             continue
@@ -64,7 +117,7 @@ def save_private_entry(category: str, entry: dict[str, Any]) -> Path:
     if not key:
         raise ValueError("entry に key/sampleName/displayName が無く保存できません")
     safe_key = "".join(c if c.isalnum() or c in "-_." else "_" for c in str(key))
-    target_dir = PRIVATE_DB_DIR / category
+    target_dir = resolve_private_db_dir() / category
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / f"{safe_key}.json"
     existing: list[dict[str, Any]] = []
