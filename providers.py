@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -34,6 +35,14 @@ GEMINI_MODELS = {
     "Gemini 3.8 Flash (推奨)": "gemini-3.8-flash",
     "Gemini 2.5 Flash": "gemini-2.5-flash",
     "Gemini 2.5 Flash-Lite": "gemini-2.5-flash-lite",
+}
+
+OLLAMA_MODELS = {
+    "qwen3.5:35b-a3b (starryai 推奨)": "qwen3.5:35b-a3b",
+    "qwen2.5:72b": "qwen2.5:72b",
+    "qwen2.5:32b": "qwen2.5:32b",
+    "qwen2.5:14b": "qwen2.5:14b",
+    "llama3.3:70b": "llama3.3:70b",
 }
 
 DEFAULT_TIMEOUT = 900
@@ -288,6 +297,76 @@ def run_gemini_api(
     return extracted, text, elapsed
 
 
+def _ollama_host() -> str:
+    return os.environ.get("OLLAMA_HOST", "http://localhost:11434").rstrip("/")
+
+
+def run_ollama(
+    pdf_path: Path,
+    instructions: str,
+    model: str,
+    effort: str,
+    api_key: str | None = None,
+    timer: TimerCallback = None,
+    timeout: int = DEFAULT_TIMEOUT,
+) -> tuple[dict[str, Any], str, float]:
+    import fitz  # PyMuPDF
+
+    from openai import OpenAI
+
+    host = _ollama_host()
+
+    try:
+        doc = fitz.open(str(pdf_path))
+        pages = [doc[i].get_text() for i in range(len(doc))]
+        doc.close()
+        pdf_text = "\n\n".join(pages)
+    except Exception as e:
+        raise RuntimeError(f"PDF テキスト抽出失敗: {e}")
+
+    MAX_CHARS = 60000
+    if len(pdf_text) > MAX_CHARS:
+        pdf_text = pdf_text[:MAX_CHARS] + "\n...(文字数上限により以下省略)"
+
+    client = OpenAI(base_url=f"{host}/v1", api_key="ollama")
+    messages = [
+        {"role": "system", "content": instructions},
+        {
+            "role": "user",
+            "content": (
+                f"以下は論文 PDF のテキストです。\n\n{pdf_text}\n\n---\n\n"
+                + _user_prompt(pdf_path.name)
+            ),
+        },
+    ]
+
+    start = time.monotonic()
+    chunks: list[str] = []
+    try:
+        for chunk in client.chat.completions.create(
+            model=model, messages=messages, stream=True, timeout=timeout
+        ):
+            if chunk.choices and chunk.choices[0].delta.content:
+                chunks.append(chunk.choices[0].delta.content)
+            if timer:
+                timer(time.monotonic() - start)
+            if time.monotonic() - start > timeout:
+                raise RuntimeError(f"Ollama 実行がタイムアウト ({timeout}s)")
+    except RuntimeError:
+        raise
+    except Exception as e:
+        raise RuntimeError(
+            f"Ollama ({host}) への接続に失敗しました。Ollama が起動しているか確認してください。\n{e}"
+        )
+    elapsed = time.monotonic() - start
+
+    text = "".join(chunks)
+    if not text:
+        raise RuntimeError("Ollama の応答が空です")
+    extracted = extract_json_block(text)
+    return extracted, text, elapsed
+
+
 PROVIDERS: dict[str, dict[str, Any]] = {
     "Claude Code CLI (要ローカルログイン)": {
         "runner": run_claude_cli,
@@ -316,5 +395,12 @@ PROVIDERS: dict[str, dict[str, Any]] = {
         "needs_api_key": True,
         "key_label": "GEMINI_API_KEY",
         "key_link": "https://aistudio.google.com/apikey",
+    },
+    "Ollama (ローカル LLM)": {
+        "runner": run_ollama,
+        "models": OLLAMA_MODELS,
+        "needs_api_key": False,
+        "key_label": None,
+        "key_link": None,
     },
 }
